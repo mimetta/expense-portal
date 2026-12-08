@@ -193,12 +193,23 @@ function EditRequestModal({
 // server always derives requester_email/requester_name from whoever is
 // signed in. Carrying the original requester's name into the prefill would
 // show a name that doesn't match who the new request will actually belong
-// to. Attachments (files/filesFolderUrl) are dropped too — they're
-// evidence for the rejected request, and whatever needs fixing likely
-// means fresh documents anyway; the requester re-attaches on the new form.
+// to. filedForName/filedForEmail are dropped for the same reason — that
+// display-only "filed for" note belonged to the old request's context,
+// not necessarily to whoever is duplicating it. Attachments (files/
+// filesFolderUrl) are dropped too — they're evidence for the rejected
+// request, and whatever needs fixing likely means fresh documents anyway;
+// the requester re-attaches on the new form.
 function requestToDuplicateInitial(r: ExpenseRequest) {
   const base = requestToFormInitial(r);
-  return { ...base, requesterName: undefined, chapter: undefined, files: [], filesFolderUrl: "" };
+  return {
+    ...base,
+    requesterName: undefined,
+    chapter: undefined,
+    filedForName: undefined,
+    filedForEmail: undefined,
+    files: [],
+    filesFolderUrl: "",
+  };
 }
 
 function DuplicateRequestModal({

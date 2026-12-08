@@ -157,6 +157,11 @@ interface CreateRequestBody {
   use_for_company?: string;
   petty_cash_holder_email?: string;
   procurement_fills_payment?: boolean;
+  // Display-only — see supabase/migrations/068_filed_for.sql and
+  // CLAUDE.md "Procurement filing on behalf of another requester". Never
+  // used below to decide requester_email/requester_name.
+  filed_for_name?: string;
+  filed_for_email?: string;
 }
 
 export async function POST(request: Request) {
@@ -303,14 +308,37 @@ export async function POST(request: Request) {
     const migration013Fields = {
       procurement_fills_payment: body.procurement_fills_payment ?? false,
     };
+    // supabase/migrations/068_filed_for.sql — display-only, see
+    // CreateRequestBody above and CLAUDE.md. Deliberately NOT folded into
+    // basePayload: basePayload's requester_email/requester_name already
+    // come from `user`, never from the client body, and this stays that
+    // way too — filed_for_* is additional, display-only metadata, not an
+    // alternate way to set who the request belongs to.
+    const migration068Fields = {
+      filed_for_name: body.filed_for_name?.trim() || null,
+      filed_for_email: body.filed_for_email?.trim() || null,
+    };
 
     let inserted;
     let insertError;
     ({ data: inserted, error: insertError } = await admin
       .from("requests")
-      .insert({ ...basePayload, chapter: user.chapter, ...migration012Fields, ...migration013Fields })
+      .insert({
+        ...basePayload,
+        chapter: user.chapter,
+        ...migration012Fields,
+        ...migration013Fields,
+        ...migration068Fields,
+      })
       .select()
       .single());
+    if (insertError?.code === UNDEFINED_COLUMN) {
+      ({ data: inserted, error: insertError } = await admin
+        .from("requests")
+        .insert({ ...basePayload, chapter: user.chapter, ...migration012Fields, ...migration013Fields })
+        .select()
+        .single());
+    }
     if (insertError?.code === UNDEFINED_COLUMN) {
       ({ data: inserted, error: insertError } = await admin
         .from("requests")

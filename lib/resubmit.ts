@@ -46,6 +46,10 @@ export interface EditableRequestBody {
   use_for_company?: string;
   petty_cash_holder_email?: string;
   procurement_fills_payment?: boolean;
+  // Display-only — see supabase/migrations/068_filed_for.sql and
+  // CLAUDE.md "Procurement filing on behalf of another requester".
+  filed_for_name?: string;
+  filed_for_email?: string;
 }
 
 // Builds the full set of submit-page-equivalent fields from a partial edit
@@ -116,6 +120,10 @@ export async function buildEditableFields(
     use_for_company: body.use_for_company ?? existing.use_for_company,
     petty_cash_holder_email: body.petty_cash_holder_email ?? existing.petty_cash_holder_email,
     procurement_fills_payment: body.procurement_fills_payment ?? existing.procurement_fills_payment,
+    filed_for_name:
+      body.filed_for_name !== undefined ? body.filed_for_name.trim() || null : existing.filed_for_name,
+    filed_for_email:
+      body.filed_for_email !== undefined ? body.filed_for_email.trim() || null : existing.filed_for_email,
     items_json: items,
     items_summary: totals.items_summary,
     items_count: totals.items_count,
