@@ -571,6 +571,16 @@ export default function RequestDetailModal({
             <h3 className="mm-section-label">Request Info</h3>
             <div className="grid grid-cols-2 gap-x-4 gap-y-2">
               <Field label="Requester">{request.requester_name} ({request.requester_email})</Field>
+              {request.filed_for_name && (
+                // Display-only — see CLAUDE.md "Procurement filing on
+                // behalf of another requester". Never implies the request
+                // belongs to this person: ownership stays with
+                // requester_email/requester_name above.
+                <Field label="Filed for">
+                  {request.filed_for_name}
+                  {request.filed_for_email ? ` (${request.filed_for_email})` : ""}
+                </Field>
+              )}
               <Field label="Expense Type">{request.expense_type}</Field>
               <Field label="Segment">{request.department}</Field>
               <Field label="Budget Period">{request.budget_period}</Field>

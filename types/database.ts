@@ -131,6 +131,13 @@ export interface ExpenseRequest {
   // time (same copy-not-join convention as chapter/requester_name) — only
   // set for PETTY_CASH_LABEL requests.
   petty_cash_holder_email: string | null;
+  // Display-only — who this request was actually filed for, typed in by
+  // whoever submitted it (see supabase/migrations/068_filed_for.sql and
+  // CLAUDE.md "Procurement filing on behalf of another requester").
+  // Never used for ownership/notifications/permissions: requester_email/
+  // requester_name above remain the sole source of truth for that.
+  filed_for_name: string | null;
+  filed_for_email: string | null;
   // Custodian sign-off — a distinct step from bo_approver/bo_approved_at
   // (see lib/status.ts#isPettyCashApprovable, migration 018). Only set for
   // PETTY_CASH_LABEL requests.

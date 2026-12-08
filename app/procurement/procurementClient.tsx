@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import StatusBadge from "@/components/StatusBadge";
 import FilterBar from "@/components/FilterBar";
@@ -77,7 +78,17 @@ export default function ProcurementPage() {
 
   return (
     <div>
-      <h1 className="mm-page-title mb-4">Procurement</h1>
+      <div className="mb-4 flex items-center justify-between">
+        <h1 className="mm-page-title">Procurement</h1>
+        {/* Shortcut straight to the submit form for a case Procurement
+            hits often: keying in a request for someone who isn't filing
+            it themselves. Reuses /submit as-is (same form, same drafts) —
+            see RequestForm.tsx's "Filing for" field, shown there to
+            PROCUREMENT/SUPERADMIN. */}
+        <Link href="/submit" className="mm-btn mm-btn-primary mm-btn-sm">
+          + New Request
+        </Link>
+      </div>
       <div className="mm-tabs mb-4">
         {TABS.map((t) => (
           <button
@@ -119,7 +130,8 @@ export default function ProcurementPage() {
                 <StatusBadge status={r.status} />
               </div>
               <div className="mt-2 text-sm text-kf-text-primary">
-                {r.requester_name} — {r.department} — {r.expense_type}
+                {r.requester_name}
+                {r.filed_for_name ? ` (filed for ${r.filed_for_name})` : ""} — {r.department} — {r.expense_type}
               </div>
               <div className="mt-1 text-sm font-medium text-kf-text-primary">
                 {formatCurrency(r.total)} · Supplier: {r.supplier_name ?? "-"}

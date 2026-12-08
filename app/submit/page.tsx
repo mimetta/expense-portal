@@ -35,6 +35,8 @@ function draftToFormInitial(formData: Record<string, unknown>): Partial<RequestF
     files: p.files_json ?? [],
     useForCompany: p.use_for_company ?? "",
     pettyCashHolderEmail: p.petty_cash_holder_email ?? "",
+    filedForName: p.filed_for_name ?? "",
+    filedForEmail: p.filed_for_email ?? "",
   };
 }
 

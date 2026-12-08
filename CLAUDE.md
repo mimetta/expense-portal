@@ -1046,6 +1046,97 @@ themselves, with no Settings tab, no role/permission gate beyond being signed in
   fields currently hold. One shared component, so `/submit` and every edit path
   (`RequestForm`-based Edit & Resubmit, Duplicate, in-place owner edit) all get this for free.
 
+### Procurement filing on behalf of another requester (added, display-only)
+
+Procurement sometimes keys in a request on behalf of someone who isn't going to file it
+themselves. **The requester of record is deliberately still whoever is signed in** — `requests.
+requester_email`/`requester_name` keep coming from `user` in `POST /api/requests`, never from
+the client body, exactly as before this change. "Filed for" is a separate, display-only pair
+of columns (`filed_for_name`/`filed_for_email`, `supabase/migrations/068_filed_for.sql`) that
+never feeds ownership, "My Requests" visibility, edit rights, or notifications — all of those
+still key off `requester_email` alone. This was an explicit choice (see the alternative
+considered below) over making the request actually belong to the named person, which would
+have meant deciding what happens when that person has no account yet, doesn't match any real
+`@mimetta.co` address, or needs to confirm/dispute a request they never touched.
+
+- **UI**: `components/shared/RequestForm.tsx`'s Basic Info section gains a "Filing for
+  (optional)" name + email pair, directly after Chapter — shown only when the signed-in user
+  holds `PROCUREMENT` or `SUPERADMIN` (`canFileForSomeoneElse`, same
+  SUPERADMIN-counts-as-everything convention as `isSuperadminUser` in `RequestDetailModal.tsx`).
+  Blank by default; leaving it blank means "this is my own request," same as before this
+  change existed.
+- **Payload/drafts**: folded into the same `buildPayload()`/`RequestFormPayload` every other
+  field already goes through, so it rides along in drafts' `form_data` JSON for free — no
+  separate draft-handling code was needed. `hasAnyDraftData()` also treats a filled-in
+  `filedForName` as "there's something to autosave," same as `supplierName`/`urgentReason`.
+- **API**: `POST /api/requests` accepts `filed_for_name`/`filed_for_email` and writes them via
+  a new outermost tier of the existing chapter/migration012/013 column-fallback chain (tried
+  first, since it's the newest pair of columns; falls through to the older tiers on Postgrest's
+  `42703` exactly like those do) — same reasoning as "Chapter field" above: this is the core
+  Submit flow every user hits, so a loud failure here on an unapplied migration would be a real
+  regression. `lib/resubmit.ts#buildEditableFields` (shared by resubmit/owner_edit/
+  edit_resubmit) carries both fields through too, with no column-fallback of its own — same
+  as `use_for_company`/`petty_cash_holder_email` already in that function, which carry the same
+  theoretical pre-migration risk and have never needed one in practice, since a resubmit/edit
+  only happens to a request that was already successfully inserted (i.e. after the migration
+  that added its columns is already live). **Apply migration 067 before relying on this**, same
+  required manual step as every other migration in this project.
+- **Display**: `RequestDetailModal.tsx` shows a "Filed for" row next to "Requester" whenever
+  `filed_for_name` is set (every page that opens this modal gets it for free, same as the CEO
+  signature banner). `/procurement`'s list also appends `(filed for X)` inline next to the
+  requester's name on each row, so Procurement can spot these without opening the modal — plus
+  a "+ New Request" shortcut in the page header straight to `/submit` (the actual entry point;
+  `/procurement` itself still only ever reviews existing requests, same scope as before).
+- **Duplicate/draft-resume prefills**: `requestToDuplicateInitial()` (`app/my/page.tsx`) drops
+  `filedForName`/`filedForEmail` from the prefill, same reasoning already applied to
+  `requesterName`/`chapter` there — a duplicated request's "filed for" context belonged to the
+  old request, not necessarily to whoever duplicates it. `draftToFormInitial()`
+  (`app/submit/page.tsx`) does carry them through when resuming a draft, same as every other
+  field — an in-progress draft should come back exactly as it was left.
+- **Alternative considered and rejected**: making the named person the actual
+  `requester_email`/`requester_name`. Rejected because this schema has no notion of an
+  unconfirmed/pending requester — every downstream consumer (My Requests visibility, owner-edit/
+  delete windows, Edit Request approval, resubmit, notifications) assumes `requester_email` is a
+  real, signed-in `@mimetta.co` account that can act on the request later. Accepting an arbitrary
+  typed name/email as that identity would mean either fabricating access for someone who never
+  signed in, or silently orphaning the request from the person it's nominally "for." Keeping
+  Procurement as the requester of record sidesteps that entirely, at the cost of "My Requests"
+  not showing the actual requester anything — an accepted tradeoff per this feature's spec.
+
+### Quick-add supplier shortcut on the submit form
+
+The Supplier/Payee field was always free-text-with-autocomplete (anyone could already type a
+brand-new name into a request), but a name typed there only ever lived on that one request —
+it never reached the shared `suppliers` table that drives the autocomplete and payment-field
+auto-fill for everyone else. Settings > Supplier Management was the only way to add a supplier
+that other people would then see, and that tab is role-gated (SUPERADMIN/ACCOUNTING/
+PROCUREMENT/SUPPLIER_MANAGER — see "Settings & Reference Data" above), so an ordinary EMPLOYEE
+submitting a one-off request had no way to add theirs for reuse.
+
+- **New, deliberately narrow endpoint**: `POST /api/suppliers/quick-add`
+  (`app/api/suppliers/quick-add/route.ts`) — gated only by `requireUser()`, open to every
+  signed-in user. It writes **`name` only**; every other `suppliers` column is left null. This
+  is a sibling to the existing `POST /api/suppliers`, not a loosening of it — that route still
+  requires `requireSettingsTabRole(user, "suppliers")` and is still the only way to set
+  `payment_method`/`bank_name`/`account_no`/`email`/`notes`, since those drive payment auto-fill
+  and shouldn't be writable by just anyone. Duplicate-safe: an exact, case/whitespace-
+  insensitive match against an existing supplier name is reused (`alreadyExisted: true`)
+  instead of creating a near-duplicate row.
+- **UI**: `components/shared/RequestForm.tsx`'s Supplier/Payee combobox dropdown gains a
+  "+ Add "<name>" as new supplier" option at the bottom of the suggestion list, shown whenever
+  the typed text doesn't exactly match an existing supplier (case/whitespace-insensitive, same
+  check the API repeats server-side). Clicking it calls the new endpoint, adds the result to
+  the in-memory `suppliers` list (so it shows up in the autocomplete for the rest of this
+  session without a refetch), and selects it via the existing `handleSupplierChange` — same
+  "load payment fields from a match" behavior as picking any other supplier (a no-op here,
+  since a freshly quick-added supplier has no payment fields yet).
+- **Who fills in the rest**: a quick-added supplier has only a name until someone with
+  Supplier Management access (Procurement/Accounting/Superadmin/Supplier Manager) later adds
+  its payment method/bank/account/email from Settings — same as if they'd added it there
+  directly and left those blank initially. Nothing currently flags "needs payment details" on
+  these rows; if that becomes a real gap in practice, Settings > Supplier Management could
+  surface suppliers with every payment field still null.
+
 ## Database Schema
 
 See `supabase/migrations/001_initial_schema.sql` for the full DDL: `requests`, `roles`,

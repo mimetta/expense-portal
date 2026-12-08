@@ -250,11 +250,20 @@ export interface RequestFormPayload {
   use_for_company?: string;
   petty_cash_holder_email?: string;
   procurement_fills_payment?: boolean;
+  // Display-only — see "Filed for" below.
+  filed_for_name?: string;
+  filed_for_email?: string;
 }
 
 export interface RequestFormInitial {
   requesterName: string;
   chapter: string | null;
+  // Display-only snapshot of who the request was actually filed for (see
+  // CLAUDE.md "Procurement filing on behalf of another requester") —
+  // never affects ownership, edit rights, or notifications, which still
+  // key off requester_email/requester_name above.
+  filedForName: string;
+  filedForEmail: string;
   bu: string;
   department: string;
   expenseType: string;
@@ -286,6 +295,8 @@ export function requestToFormInitial(r: ExpenseRequest): Partial<RequestFormInit
   return {
     requesterName: r.requester_name,
     chapter: r.chapter,
+    filedForName: r.filed_for_name ?? "",
+    filedForEmail: r.filed_for_email ?? "",
     bu: r.bu,
     department: r.department,
     expenseType: r.expense_type,
@@ -413,6 +424,13 @@ export default function RequestForm({
   const [product, setProduct] = useState(initial?.product ?? "");
   const [useForCompany, setUseForCompany] = useState(initial?.useForCompany ?? "");
   const [pettyCashHolderEmail, setPettyCashHolderEmail] = useState(initial?.pettyCashHolderEmail ?? "");
+  // Display-only "Filed for" (see CLAUDE.md "Procurement filing on behalf
+  // of another requester") — only rendered when the signed-in user holds
+  // PROCUREMENT/SUPERADMIN (see canFileForSomeoneElse below). The request
+  // still belongs to whoever is signed in; this is never sent anywhere
+  // that affects ownership.
+  const [filedForName, setFiledForName] = useState(initial?.filedForName ?? "");
+  const [filedForEmail, setFiledForEmail] = useState(initial?.filedForEmail ?? "");
   const [pettyCashUsage, setPettyCashUsage] = useState<number | null>(null);
 
   const expenseConfig = getExpenseTypeConfig(expenseType);
@@ -717,6 +735,13 @@ export default function RequestForm({
     );
 
 
+  // Who sees the "Filed for" display-only fields (see CLAUDE.md
+  // "Procurement filing on behalf of another requester") — same
+  // SUPERADMIN-counts-as-everything convention as every other role check
+  // in this file (e.g. isSuperadminUser in RequestDetailModal.tsx).
+  const canFileForSomeoneElse =
+    currentUser?.allRoles?.some((r) => r.role === "PROCUREMENT" || r.role === "SUPERADMIN") ?? false;
+
   const filteredSuppliers = useMemo(() => {
     const q = supplierName.trim().toLowerCase();
     if (!q) return suppliers;
@@ -752,6 +777,38 @@ export default function RequestForm({
       if (match.bank_name) setBankName(match.bank_name);
       if (match.account_no) setAccountNo(match.account_no);
       if (match.email) setSlipReceiverEmail(match.email);
+    }
+  };
+
+  // Quick-add (see POST /api/suppliers/quick-add) — name-only, open to any
+  // signed-in user, unlike Settings > Supplier Management's full-field
+  // add/edit (role-gated there since payment_method/bank_name/account_no
+  // drive auto-fill). Lets a requester type a brand-new payee once here
+  // instead of free-texting it into just this one request every time, and
+  // Procurement/Accounting can fill in the payment details later from
+  // Settings without re-typing the name.
+  const [addingSupplier, setAddingSupplier] = useState(false);
+  const handleQuickAddSupplier = async (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed || addingSupplier) return;
+    setAddingSupplier(true);
+    try {
+      const res = await fetch("/api/suppliers/quick-add", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? "Failed to add supplier");
+      setSuppliers((prev) =>
+        prev.some((s) => s.id === body.supplier.id) ? prev : [...prev, body.supplier],
+      );
+      handleSupplierChange(body.supplier.name);
+      setSupplierOpen(false);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to add supplier");
+    } finally {
+      setAddingSupplier(false);
     }
   };
 
@@ -933,6 +990,8 @@ export default function RequestForm({
     use_for_company: useForCompany || undefined,
     petty_cash_holder_email: isPettyCash ? pettyCashHolderEmail || undefined : undefined,
     procurement_fills_payment: procurementFillsPayment,
+    filed_for_name: canFileForSomeoneElse ? filedForName.trim() || undefined : undefined,
+    filed_for_email: canFileForSomeoneElse ? filedForEmail.trim() || undefined : undefined,
   });
 
   // --- Draft save/autosave (enableDrafts only — see prop doc above) --------
@@ -950,7 +1009,8 @@ export default function RequestForm({
     !!useForCompany ||
     !!pettyCashHolderEmail ||
     !!supplierName ||
-    !!urgentReason.trim();
+    !!urgentReason.trim() ||
+    !!filedForName.trim();
 
   const saveDraft = async () => {
     if (!enableDrafts) return;
@@ -1157,6 +1217,34 @@ export default function RequestForm({
               readOnly
             />
           </div>
+          {canFileForSomeoneElse && (
+            <>
+              <div>
+                <label className={labelClass}>Filing for (optional)</label>
+                <input
+                  className={inputClass}
+                  placeholder="Name of the actual requester, if not you"
+                  value={filedForName}
+                  onChange={(e) => setFiledForName(e.target.value)}
+                />
+                <p className="mt-1 text-xs text-kf-text-muted">
+                  Leave blank if this request is your own. This is for display only — the request
+                  still belongs to your account; it doesn&apos;t change who can edit it or gets
+                  notified.
+                </p>
+              </div>
+              <div>
+                <label className={labelClass}>Filing for — email (optional)</label>
+                <input
+                  className={inputClass}
+                  type="email"
+                  placeholder="their.email@mimetta.co"
+                  value={filedForEmail}
+                  onChange={(e) => setFiledForEmail(e.target.value)}
+                />
+              </div>
+            </>
+          )}
         </div>
 
         <div className="mt-4">
@@ -1771,7 +1859,7 @@ export default function RequestForm({
                   onFocus={() => setSupplierOpen(true)}
                   onBlur={() => setTimeout(() => setSupplierOpen(false), 150)}
                 />
-                {supplierOpen && filteredSuppliers.length > 0 && (
+                {supplierOpen && (filteredSuppliers.length > 0 || supplierName.trim()) && (
                   <ul className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-kf-border bg-kf-bg-surface shadow-lg">
                     {filteredSuppliers.map((s) => (
                       <li key={s.id}>
@@ -1788,6 +1876,28 @@ export default function RequestForm({
                         </button>
                       </li>
                     ))}
+                    {/* Only offered when nothing already matches byte-for-
+                        byte (case/whitespace-insensitive) — picking an
+                        existing name above should never also show "add"
+                        for the same name. See POST /api/suppliers/quick-add. */}
+                    {supplierName.trim() &&
+                      !suppliers.some(
+                        (s) => s.name.trim().toLowerCase() === supplierName.trim().toLowerCase(),
+                      ) && (
+                        <li>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            disabled={addingSupplier}
+                            onClick={() => handleQuickAddSupplier(supplierName)}
+                            className="block w-full border-t border-kf-border px-3 py-2 text-left text-sm font-medium text-kf-status-on-track-strong hover:bg-kf-palette-warm-1 disabled:opacity-60"
+                          >
+                            {addingSupplier
+                              ? "Adding..."
+                              : `+ Add "${supplierName.trim()}" as new supplier`}
+                          </button>
+                        </li>
+                      )}
                   </ul>
                 )}
               </div>
